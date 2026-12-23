@@ -20,13 +20,29 @@
       var id = String(new URLSearchParams(location.search).get("v") || "").trim();
       var player = null;
       var ready = false;
+      var sought = null; // {time, at} of the last seek
 
       function tell(type, data) {
         window.parent.postMessage(Object.assign({ type: "tv-player-" + type }, data), "*");
       }
+      // On a TV getCurrentTime() lags a second or two behind. After a seek the
+      // time is counted from its target, so repeated presses add up.
+      function currentTime() {
+        if (!sought || Date.now() - sought.at > 5000) return player.getCurrentTime() || 0;
+        return sought.time + (player.getPlayerState() === 1 ? (Date.now() - sought.at) / 1000 : 0);
+      }
+      function seek(seconds) {
+        var from = currentTime();
+        var end = player.getDuration() || 0;
+        var target = Math.max(0, from + seconds);
+        // Jumping past the end stops five seconds before it.
+        if (end && from <= end) target = Math.min(target, Math.max(from, end - 5));
+        sought = { time: target, at: Date.now() };
+        player.seekTo(target, true);
+      }
       function report() {
         if (!ready) return;
-        tell("state", { state: player.getPlayerState(), time: player.getCurrentTime() || 0, duration: player.getDuration() || 0 });
+        tell("state", { state: player.getPlayerState(), time: currentTime(), duration: player.getDuration() || 0 });
       }
 
       window.addEventListener("message", function (event) {
@@ -38,7 +54,8 @@
           if (player.getPlayerState() === 1 || player.getPlayerState() === 3) player.pauseVideo();
           else player.playVideo();
         } else if (data.command === "seek" && isFinite(data.seconds)) {
-          player.seekTo(Math.max(0, player.getCurrentTime() + Number(data.seconds)), true);
+          seek(Number(data.seconds));
+          report();
         }
         setTimeout(report, 250);
       });
