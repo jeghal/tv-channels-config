@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>TV player</title>
+  <style>
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #000; }
+    #player { display: block; width: 100%; height: 100%; border: 0; }
+  </style>
+</head>
+<body>
+  <div id="player"></div>
+  <script>
+    // Plays ?v=<YouTube id> and obeys the page that embeds it.
+    //   in : {type:"tv-player-command", command:"toggle"|"play"|"pause"|"seek", seconds}
+    //   out: {type:"tv-player-ready"|"tv-player-state"|"tv-player-error"|"tv-player-close", ...}
+    (function () {
+      var id = String(new URLSearchParams(location.search).get("v") || "").trim();
+      var player = null;
+      var ready = false;
+
+      function tell(type, data) {
+        window.parent.postMessage(Object.assign({ type: "tv-player-" + type }, data), "*");
+      }
+      function report() {
+        if (!ready) return;
+        tell("state", { state: player.getPlayerState(), time: player.getCurrentTime() || 0, duration: player.getDuration() || 0 });
+      }
+
+      window.addEventListener("message", function (event) {
+        var data = event.data;
+        if (event.source !== window.parent || !data || data.type !== "tv-player-command" || !ready) return;
+        if (data.command === "play") player.playVideo();
+        else if (data.command === "pause") player.pauseVideo();
+        else if (data.command === "toggle") {
+          if (player.getPlayerState() === 1 || player.getPlayerState() === 3) player.pauseVideo();
+          else player.playVideo();
+        } else if (data.command === "seek" && isFinite(data.seconds)) {
+          player.seekTo(Math.max(0, player.getCurrentTime() + Number(data.seconds)), true);
+        }
+        setTimeout(report, 250);
+      });
+      window.addEventListener("keydown", function (event) {
+        if (event.keyCode === 461 || event.keyCode === 27 || event.keyCode === 8) {
+          event.preventDefault();
+          tell("close");
+        }
+      });
+
+      if (!/^[a-zA-Z0-9_-]{6,20}$/.test(id)) {
+        tell("error", { code: 2 });
+        return;
+      }
+      window.onYouTubeIframeAPIReady = function () {
+        player = new YT.Player("player", {
+          host: "https://www.youtube-nocookie.com",
+          videoId: id,
+          playerVars: { autoplay: 1, controls: 1, rel: 0, playsinline: 1, hl: "ar", origin: location.origin },
+          events: {
+            onReady: function () { ready = true; player.playVideo(); tell("ready"); report(); },
+            onStateChange: report,
+            onError: function (event) { tell("error", { code: event.data }); }
+          }
+        });
+      };
+      var script = document.createElement("script");
+      script.src = "https://www.youtube.com/iframe_api";
+      script.onerror = function () { tell("error", { code: 0 }); };
+      document.head.appendChild(script);
+    })();
+  </script>
+</body>
+</html>
